@@ -2,8 +2,9 @@
 #include "Game.h"
 
 int main() {
-    InitWindow(800, 600, "Breakout");
+    InitWindow(800, 600, "Breakout - Enhanced");
     SetTargetFPS(60);
+    InitAudioDevice();
 
     Game game;
     game.Init();
@@ -13,6 +14,7 @@ int main() {
         game.Draw();
     }
 
+    CloseAudioDevice();
     CloseWindow();
     return 0;
 }

@@ -1,0 +1,14 @@
+{
+    "drop_probabilities": {
+        "PADDLE_EXTEND": 0.3,
+        "SLOW_BALL": 0.25,
+        "EXTRA_LIFE": 0.15,
+        "MULTI_BALL": 0.2,
+        "STICKY_PADDLE": 0.1
+    },
+    "durations": {
+        "PADDLE_EXTEND": 10.0,
+        "SLOW_BALL": 8.0,
+        "STICKY_PADDLE": 7.0
+    }
+}

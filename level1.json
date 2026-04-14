@@ -1,4 +1,5 @@
 {
     "paddle_width": 100,
-    "ball_speed": 5
+    "ball_speed": 5.0,
+    "lives": 3
 }
