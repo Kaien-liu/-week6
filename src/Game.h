@@ -1,6 +1,13 @@
+// Game.h
 #pragma once
+
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define NOGDI
+
 #include "raylib.h"
 #include "raymath.h"
+#include "NetworkCore.h"
 #include <vector>
 #include <string>
 #include <fstream>
@@ -65,13 +72,38 @@ public:
     virtual void Stack(const PowerUpEffect* other) = 0;
 };
 
+enum NetRole {
+    ROLE_OFFLINE,
+    ROLE_HOST,
+    ROLE_CLIENT
+};
+
+enum GameState {
+    STATE_MENU,
+    STATE_PLAYING,
+    STATE_PAUSED,
+    STATE_GAMEOVER,
+    STATE_VICTORY,
+    STATE_NET_MENU
+};
+
 class Game {
 public:
     void Init();
     void Update();
     void Draw();
 
-    Rectangle& GetPaddle() { return paddle; }
+    void StartHost(unsigned short port);
+    void StartClient(const char* hostIP, unsigned short port);
+    void Disconnect();
+    bool IsConnected() const;
+    NetRole GetNetRole() const { return netRole; }
+    int GetMyPlayerIndex() const { return myPlayerIndex; }
+
+    // 网络数据回调处理
+    void OnNetworkData(const uint8_t* data, size_t length);
+
+    Rectangle& GetPaddle(int index) { return paddles[index]; }
     std::vector<Vector2>& GetBalls() { return balls; }
     std::vector<Vector2>& GetBallDirs() { return ballDirs; }
     int& GetLives() { return lives; }
@@ -79,20 +111,14 @@ public:
     float GetBallSpeed() const { return ballSpeed; }
     void SetBallSpeed(float speed) { ballSpeed = speed; }
     std::vector<std::unique_ptr<PowerUpEffect>>& GetActivePowerUps() { return activePowerUps; }
-    float GetTimeElapsed() const { return timeElapsed; }
     int GetScoreMultiplier() const { return scoreMultiplier; }
     void SetScoreMultiplier(int mult) { scoreMultiplier = mult; }
+    std::vector<Brick>& GetBricks() { return bricks; }
+    void SpawnBrickExplosion(Brick& brick);
 
 private:
-    enum GameState {
-        MENU,
-        PLAYING,
-        PAUSED,
-        GAMEOVER,
-        VICTORY
-    };
-
-    GameState state;
+    GameState state = STATE_MENU;
+    NetRole netRole = ROLE_OFFLINE;
     int screenWidth = 800;
     int screenHeight = 600;
 
@@ -104,23 +130,20 @@ private:
     std::vector<LevelConfig> levelConfigs;
     int currentLevel = 1;
 
-    float paddleWidth;
+    Rectangle paddles[2];
     float paddleHeight = 20;
-    float ballSpeed;
-    int lives;
-    int score;
+    float ballSpeed = 5.0f;
+    int lives = 3;
+    int score = 0;
     int scoreMultiplier = 1;
-    float timeElapsed;
+    float timeElapsed = 0;
 
-    Rectangle paddle;
     std::vector<Vector2> balls;
     std::vector<Vector2> ballDirs;
-
     std::vector<Brick> bricks;
     std::vector<FallingPowerUp> fallingPowerUps;
     std::vector<Particle> particles;
     std::vector<std::unique_ptr<PowerUpEffect>> activePowerUps;
-
     std::vector<std::vector<Vector2>> ballTrails;
     int maxTrailLength = 15;
 
@@ -128,9 +151,13 @@ private:
     std::map<PowerUpType, float> dropProbabilities;
     std::map<PowerUpType, float> durations;
 
-    // 胜利动画相关
     float victoryTimer = 0.0f;
-    bool victoryAnimationDone = false;
+
+    NetworkCore networkCore;   // 网络核心对象
+    bool connected = false;
+    int myPlayerIndex = 0;
+    float netSendTimer = 0.0f;
+    const float NET_SEND_INTERVAL = 1.0f / 30.0f;
 
     void LoadConfig();
     void LoadLevelConfigs();
@@ -139,12 +166,14 @@ private:
     void TriggerVictory();
 
     void UpdateMenu();
+    void UpdateNetMenu();
     void UpdatePlaying();
     void UpdatePaused();
     void UpdateGameOver();
     void UpdateVictory();
 
     void DrawMenu();
+    void DrawNetMenu();
     void DrawPlaying();
     void DrawPaused();
     void DrawGameOver();
@@ -158,8 +187,13 @@ private:
     void ApplyPowerUp(PowerUpType type);
     void CheckPowerUpCollisions();
     void CheckBrickCollisions(int ballIndex);
-    void SpawnBrickExplosion(Brick& brick);
     void SpawnCollisionSpark(Vector2 pos, Vector2 normal);
+
+    void ProcessNetworkEvents();
+    void SendPaddlePosition();
+    void SendBallSync();
+    void SendBrickDestroyed(int brickIndex);
+    void SendPowerUpCollected(PowerUpType type);
 
     Color GetBrickColor(BrickType type, PowerUpType ptype = PowerUpType::PADDLE_EXTEND);
     Color GetPowerUpColor(PowerUpType type);

@@ -1,6 +1,12 @@
+// Game.cpp
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#define NOGDI
+
 #include "Game.h"
 #include <cmath>
 #include <algorithm>
+#include <cstring>
 
 // ==================== 道具效果类 ====================
 class PaddleExtendEffect : public PowerUpEffect {
@@ -14,7 +20,8 @@ public:
     void Apply(Game* g) override {
         game = g;
         appliedWidth = extendAmount;
-        game->paddle.width += appliedWidth;
+        int idx = g->GetNetRole() == ROLE_OFFLINE ? 0 : g->GetMyPlayerIndex();
+        game->GetPaddle(idx).width += appliedWidth;
     }
     void Update(Game* g, float dt) override {
         timer -= dt;
@@ -22,8 +29,9 @@ public:
     }
     void Remove(Game* g) override {
         if (game && appliedWidth > 0) {
-            game->paddle.width -= appliedWidth;
-            if (game->paddle.width < 20) game->paddle.width = 20;
+            int idx = game->GetNetRole() == ROLE_OFFLINE ? 0 : game->GetMyPlayerIndex();
+            game->GetPaddle(idx).width -= appliedWidth;
+            if (game->GetPaddle(idx).width < 20) game->GetPaddle(idx).width = 20;
             appliedWidth = 0;
         }
     }
@@ -33,9 +41,10 @@ public:
     void Stack(const PowerUpEffect* other) override {
         auto* o = dynamic_cast<const PaddleExtendEffect*>(other);
         if (o && game) {
-            timer = std::max(timer, o->timer);
+            timer = (std::max)(timer, o->timer);
             float extra = extendAmount;
-            game->paddle.width += extra;
+            int idx = game->GetNetRole() == ROLE_OFFLINE ? 0 : game->GetMyPlayerIndex();
+            game->GetPaddle(idx).width += extra;
             appliedWidth += extra;
         }
     }
@@ -72,7 +81,7 @@ public:
     PowerUpType GetType() const override { return PowerUpType::SLOW_BALL; }
     void Stack(const PowerUpEffect* other) override {
         auto* o = dynamic_cast<const SlowBallEffect*>(other);
-        if (o) timer = std::max(timer, o->timer);
+        if (o) timer = (std::max)(timer, o->timer);
     }
 };
 
@@ -130,7 +139,7 @@ public:
     PowerUpType GetType() const override { return PowerUpType::STICKY_PADDLE; }
     void Stack(const PowerUpEffect* other) override {
         auto* o = dynamic_cast<const StickyPaddleEffect*>(other);
-        if (o) timer = std::max(timer, o->timer);
+        if (o) timer = (std::max)(timer, o->timer);
     }
     bool IsSticky() const { return timer > 0; }
     std::vector<bool>& GetStuckFlags() { return stuckFlags; }
@@ -160,7 +169,7 @@ public:
     PowerUpType GetType() const override { return PowerUpType::DOUBLE_SCORE; }
     void Stack(const PowerUpEffect* other) override {
         auto* o = dynamic_cast<const DoubleScoreEffect*>(other);
-        if (o) timer = std::max(timer, o->timer);
+        if (o) timer = (std::max)(timer, o->timer);
     }
 };
 
@@ -190,7 +199,7 @@ const char* GetPowerUpName(PowerUpType type) {
     }
 }
 
-// ==================== Game 实现 ====================
+// ==================== Game 实现：配置与初始化 ====================
 void Game::LoadConfig() {
     std::ifstream pf("powerups.json");
     if (pf.is_open() && pf.peek() != std::ifstream::traits_type::eof()) {
@@ -244,11 +253,13 @@ void Game::LoadLevelConfigs() {
 void Game::LoadLevel(int level) {
     currentLevel = level;
     const auto& cfg = levelConfigs[level];
-    paddleWidth = cfg.paddleWidth;
+    float baseWidth = cfg.paddleWidth;
     ballSpeed = cfg.ballSpeed;
     lives = cfg.lives;
 
-    paddle = { screenWidth/2.0f - paddleWidth/2, screenHeight - 50.0f, paddleWidth, paddleHeight };
+    paddles[0] = { screenWidth/4.0f - baseWidth/2, screenHeight - 50.0f, baseWidth, paddleHeight };
+    paddles[1] = { 3.0f*screenWidth/4.0f - baseWidth/2, screenHeight - 50.0f, baseWidth, paddleHeight };
+
     balls.clear(); ballDirs.clear();
     balls.push_back({ screenWidth/2.0f, screenHeight/2.0f });
     ballDirs.push_back({ 0, -ballSpeed });
@@ -262,7 +273,7 @@ void Game::LoadLevel(int level) {
             int r = rand() % 100;
             if (r < 60) {
                 b.type = BRICK_NORMAL;
-                b.color = ColorFromHSV((row * 30) % 360, 0.8f, 0.9f);
+                b.color = ColorFromHSV((float)((row * 30) % 360), 0.8f, 0.9f);
             } else {
                 b.type = BRICK_POWERUP;
                 float totalProb = 0;
@@ -281,7 +292,7 @@ void Game::LoadLevel(int level) {
     fallingPowerUps.clear(); particles.clear();
     ballTrails.clear(); ballTrails.resize(balls.size());
     scoreMultiplier = 1;
-    victoryTimer = 0.0f; victoryAnimationDone = false;
+    victoryTimer = 0.0f;
 }
 
 void Game::SwitchToLevel(int level) {
@@ -299,116 +310,261 @@ void Game::SwitchToLevel(int level) {
 }
 
 void Game::TriggerVictory() {
-    state = VICTORY;
+    state = STATE_VICTORY;
     victoryTimer = 0.0f;
-    victoryAnimationDone = false;
-    // 生成庆祝粒子
     for (int i = 0; i < 50; i++) {
         Particle p;
         p.pos = { float(GetRandomValue(100,700)), float(GetRandomValue(100,500)) };
         p.vel = { GetRandomValue(-200,200)/50.0f, GetRandomValue(-300,0)/50.0f };
-        p.color = ColorFromHSV(GetRandomValue(0,360), 1.0f, 1.0f);
+        p.color = ColorFromHSV((float)GetRandomValue(0,360), 1.0f, 1.0f);
         p.life = 1.5f; p.size = 5; p.useGravity = true;
         particles.push_back(p);
     }
 }
 
 void Game::Init() {
-    LoadConfig(); LoadLevelConfigs();
-    state = MENU; score = 0; timeElapsed = 0; currentLevel = 1;
-    LoadLevel(currentLevel); activePowerUps.clear();
+    LoadConfig();
+    LoadLevelConfigs();
+    state = STATE_MENU;
+    netRole = ROLE_OFFLINE;
+    score = 0;
+    timeElapsed = 0;
+    currentLevel = 1;
+    LoadLevel(currentLevel);
+    activePowerUps.clear();
+    Disconnect(); // 确保网络断开
 }
 
+// ==================== 网络功能 ====================
+void Game::StartHost(unsigned short port) {
+    if (networkCore.StartHost(port)) {
+        netRole = ROLE_HOST;
+        myPlayerIndex = 0;
+        connected = false;
+        state = STATE_PLAYING;
+    }
+}
+
+void Game::StartClient(const char* hostIP, unsigned short port) {
+    if (networkCore.Connect(hostIP, port)) {
+        netRole = ROLE_CLIENT;
+        myPlayerIndex = 1;
+        connected = false;
+        state = STATE_PLAYING;
+    }
+}
+
+void Game::Disconnect() {
+    networkCore.Disconnect();
+    connected = false;
+    netRole = ROLE_OFFLINE;
+}
+
+bool Game::IsConnected() const {
+    return networkCore.IsConnected();
+}
+
+void Game::ProcessNetworkEvents() {
+    networkCore.Update([this](const uint8_t* data, size_t length) {
+        this->OnNetworkData(data, length);
+    });
+    connected = networkCore.IsConnected();
+}
+
+void Game::OnNetworkData(const uint8_t* data, size_t length) {
+    if (length < 1) return;
+    switch (data[0]) {
+        case 0x01: { // 对方挡板位置
+            if (length >= 5) {
+                float x;
+                memcpy(&x, data + 1, sizeof(float));
+                int other = (myPlayerIndex == 0) ? 1 : 0;
+                paddles[other].x = Clamp(x, 0.0f, screenWidth - paddles[other].width);
+            }
+            break;
+        }
+        case 0x02: { // 球同步
+            if (netRole == ROLE_CLIENT && length >= 2) {
+                uint8_t count = data[1];
+                balls.resize(count);
+                ballDirs.resize(count);
+                size_t offset = 2;
+                for (int i = 0; i < count; i++) {
+                    if (offset + 16 > length) break;
+                    memcpy(&balls[i].x, data + offset, 4);
+                    memcpy(&balls[i].y, data + offset + 4, 4);
+                    memcpy(&ballDirs[i].x, data + offset + 8, 4);
+                    memcpy(&ballDirs[i].y, data + offset + 12, 4);
+                    offset += 16;
+                }
+            }
+            break;
+        }
+        case 0x03: { // 砖块破坏
+            if (length >= 3) {
+                int idx = data[1] | (data[2] << 8);
+                if (idx >= 0 && idx < (int)bricks.size() && bricks[idx].active) {
+                    bricks[idx].active = false;
+                    SpawnBrickExplosion(bricks[idx]);
+                }
+            }
+            break;
+        }
+        case 0x04: { // 道具拾取
+            if (length >= 2) {
+                PowerUpType type = static_cast<PowerUpType>(data[1]);
+                ApplyPowerUp(type);
+            }
+            break;
+        }
+    }
+}
+
+void Game::SendPaddlePosition() {
+    if (!connected) return;
+    uint8_t buffer[5];
+    buffer[0] = 0x01;
+    memcpy(buffer + 1, &paddles[myPlayerIndex].x, sizeof(float));
+    networkCore.SendPacket(buffer, sizeof(buffer), false);
+}
+
+void Game::SendBallSync() {
+    if (netRole != ROLE_HOST || !connected) return;
+    size_t count = balls.size();
+    size_t size = 1 + sizeof(uint8_t) + count * (sizeof(float) * 4);
+    std::vector<uint8_t> buffer(size);
+    buffer[0] = 0x02;
+    buffer[1] = (uint8_t)count;
+    size_t offset = 2;
+    for (size_t i = 0; i < count; i++) {
+        memcpy(buffer.data() + offset, &balls[i].x, sizeof(float));
+        memcpy(buffer.data() + offset + 4, &balls[i].y, sizeof(float));
+        memcpy(buffer.data() + offset + 8, &ballDirs[i].x, sizeof(float));
+        memcpy(buffer.data() + offset + 12, &ballDirs[i].y, sizeof(float));
+        offset += 16;
+    }
+    networkCore.SendPacket(buffer.data(), size, false);
+}
+
+void Game::SendBrickDestroyed(int brickIndex) {
+    if (netRole != ROLE_HOST || !connected) return;
+    uint8_t buffer[3] = { 0x03, (uint8_t)(brickIndex & 0xFF), (uint8_t)((brickIndex >> 8) & 0xFF) };
+    networkCore.SendPacket(buffer, sizeof(buffer), true);
+}
+
+void Game::SendPowerUpCollected(PowerUpType type) {
+    if (netRole != ROLE_HOST || !connected) return;
+    uint8_t buffer[2] = { 0x04, (uint8_t)type };
+    networkCore.SendPacket(buffer, sizeof(buffer), true);
+}
+
+// ==================== 游戏逻辑更新 ====================
 void Game::Update() {
     switch(state) {
-        case MENU: UpdateMenu(); break;
-        case PLAYING: UpdatePlaying(); break;
-        case PAUSED: UpdatePaused(); break;
-        case GAMEOVER: UpdateGameOver(); break;
-        case VICTORY: UpdateVictory(); break;
+        case STATE_MENU: UpdateMenu(); break;
+        case STATE_NET_MENU: UpdateNetMenu(); break;
+        case STATE_PLAYING: UpdatePlaying(); break;
+        case STATE_PAUSED: UpdatePaused(); break;
+        case STATE_GAMEOVER: UpdateGameOver(); break;
+        case STATE_VICTORY: UpdateVictory(); break;
     }
 }
 
 void Game::UpdateMenu() {
-    if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_E)) state = PLAYING;
-    if (IsKeyPressed(KEY_ONE)) { SwitchToLevel(1); state = PLAYING; }
-    if (IsKeyPressed(KEY_TWO)) { SwitchToLevel(2); state = PLAYING; }
-    if (IsKeyPressed(KEY_THREE)) { SwitchToLevel(3); state = PLAYING; }
+    if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_E)) {
+        state = STATE_NET_MENU;
+    }
+    if (IsKeyPressed(KEY_ONE)) { SwitchToLevel(1); state = STATE_PLAYING; netRole = ROLE_OFFLINE; }
+    if (IsKeyPressed(KEY_TWO)) { SwitchToLevel(2); state = STATE_PLAYING; netRole = ROLE_OFFLINE; }
+    if (IsKeyPressed(KEY_THREE)) { SwitchToLevel(3); state = STATE_PLAYING; netRole = ROLE_OFFLINE; }
 }
 
-void Game::UpdatePaused() { if (IsKeyPressed(KEY_P)) state = PLAYING; }
-void Game::UpdateGameOver() { if (IsKeyPressed(KEY_R)) { currentLevel = 1; Init(); state = MENU; } }
+void Game::UpdateNetMenu() {
+    if (IsKeyPressed(KEY_H)) {
+        StartHost(12345);
+    }
+    if (IsKeyPressed(KEY_C)) {
+        StartClient("127.0.0.1", 12345);
+    }
+    if (IsKeyPressed(KEY_ESCAPE)) {
+        state = STATE_MENU;
+    }
+}
+
+void Game::UpdatePaused() {
+    if (IsKeyPressed(KEY_P)) state = STATE_PLAYING;
+}
+
+void Game::UpdateGameOver() {
+    if (IsKeyPressed(KEY_R)) {
+        currentLevel = 1;
+        Init();
+        state = STATE_MENU;
+    }
+}
 
 void Game::UpdateVictory() {
     float dt = GetFrameTime();
     victoryTimer += dt;
     UpdateParticles(dt);
-    if (victoryTimer > 2.5f) { // 动画结束
+    if (victoryTimer > 2.5f) {
         if (currentLevel < 3) SwitchToLevel(currentLevel + 1);
-        else state = MENU;
-        state = PLAYING; // 切换到下一关或菜单
+        else state = STATE_MENU;
+        state = STATE_PLAYING;
     }
-    // 按任意键跳过
     if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER)) {
-        if (currentLevel < 3) { SwitchToLevel(currentLevel + 1); state = PLAYING; }
-        else state = MENU;
+        if (currentLevel < 3) { SwitchToLevel(currentLevel + 1); state = STATE_PLAYING; }
+        else state = STATE_MENU;
     }
 }
 
 void Game::UpdatePlaying() {
     float dt = GetFrameTime();
     timeElapsed += dt;
-    
-    if (IsKeyPressed(KEY_P)) { state = PAUSED; return; }
-    if (IsKeyPressed(KEY_ONE)) SwitchToLevel(1);
-    if (IsKeyPressed(KEY_TWO)) SwitchToLevel(2);
-    if (IsKeyPressed(KEY_THREE)) SwitchToLevel(3);
-    if (IsKeyPressed(KEY_W)) { // 一键通关
+    ProcessNetworkEvents();   // 处理网络事件
+
+    if (IsKeyPressed(KEY_P)) { state = STATE_PAUSED; return; }
+    if (IsKeyPressed(KEY_W)) {
         for (auto& b : bricks) if (b.active) { b.active = false; SpawnBrickExplosion(b); }
         TriggerVictory();
         return;
     }
-    
-    if (IsKeyDown(KEY_LEFT)) paddle.x -= 600 * dt;
-    if (IsKeyDown(KEY_RIGHT)) paddle.x += 600 * dt;
-    if (paddle.width < 20) paddle.width = 20;
-    paddle.x = Clamp(paddle.x, 0.0f, screenWidth - paddle.width);
-    
-    StickyPaddleEffect* stickyEffect = nullptr;
-    for (auto& eff : activePowerUps) {
-        if (auto* s = dynamic_cast<StickyPaddleEffect*>(eff.get())) { stickyEffect = s; break; }
+
+    // 玩家输入
+    if (netRole == ROLE_OFFLINE || myPlayerIndex == 0) {
+    if (IsKeyDown(KEY_LEFT)) paddles[0].x -= 600 * dt;
+    if (IsKeyDown(KEY_RIGHT)) paddles[0].x += 600 * dt;
+    paddles[0].x = Clamp(paddles[0].x, 0.0f, screenWidth/2.0f - paddles[0].width);
+}
+if (netRole != ROLE_OFFLINE && myPlayerIndex == 1) {
+    if (IsKeyDown(KEY_LEFT)) paddles[1].x -= 600 * dt;
+    if (IsKeyDown(KEY_RIGHT)) paddles[1].x += 600 * dt;
+    paddles[1].x = Clamp(paddles[1].x, screenWidth/2.0f, screenWidth - paddles[1].width);
+}
+
+    // 定期发送网络数据
+    netSendTimer += dt;
+    if (netSendTimer >= NET_SEND_INTERVAL) {
+        netSendTimer -= NET_SEND_INTERVAL;
+        SendPaddlePosition();
+        if (netRole == ROLE_HOST) SendBallSync();
     }
-    
-    UpdateBalls(dt);
-    
-    if (stickyEffect && stickyEffect->IsSticky()) {
-        auto& flags = stickyEffect->GetStuckFlags();
-        flags.resize(balls.size(), false);
-        for (size_t i = 0; i < balls.size(); i++) {
-            if (!flags[i] && CheckCollisionCircleRec(balls[i], 10, paddle)) flags[i] = true;
-            if (flags[i]) {
-                balls[i].x = paddle.x + paddle.width/2;
-                balls[i].y = paddle.y - 10;
-                if (IsKeyPressed(KEY_SPACE)) {
-                    flags[i] = false;
-                    ballDirs[i] = { static_cast<float>(GetRandomValue(-1,1)) * 0.5f, -1 };
-                    ballDirs[i] = Vector2Scale(Vector2Normalize(ballDirs[i]), ballSpeed);
-                }
-            }
-        }
+
+    // 权威逻辑（主机或离线）
+    if (netRole == ROLE_OFFLINE || netRole == ROLE_HOST) {
+        UpdateBalls(dt);
+        UpdateFallingPowerUps(dt);
+        UpdateActivePowerUps(dt);
     }
-    
-    UpdateFallingPowerUps(dt);
+
     UpdateParticles(dt);
-    UpdateActivePowerUps(dt);
-    
+
+    // 检查胜利
     bool allClear = true;
     for (auto& b : bricks) if (b.active) allClear = false;
-    if (allClear && state == PLAYING) {
-        TriggerVictory();
-        return;
-    }
-    
+    if (allClear && state == STATE_PLAYING) TriggerVictory();
+
+    // 球轨迹更新
     for (size_t i = 0; i < balls.size(); i++) {
         if (ballTrails.size() <= i) ballTrails.push_back({});
         if (ballTrails[i].size() >= (size_t)maxTrailLength) ballTrails[i].erase(ballTrails[i].begin());
@@ -416,18 +572,27 @@ void Game::UpdatePlaying() {
     }
 }
 
+// ==================== 物理与碰撞 ====================
 void Game::UpdateBalls(float dt) {
+    StickyPaddleEffect* stickyEffect = nullptr;
+    for (auto& eff : activePowerUps) {
+        if (auto* s = dynamic_cast<StickyPaddleEffect*>(eff.get())) {
+            stickyEffect = s;
+            break;
+        }
+    }
+
     for (size_t i = 0; i < balls.size(); i++) {
         bool stuck = false;
-        for (auto& eff : activePowerUps) {
-            if (auto* s = dynamic_cast<StickyPaddleEffect*>(eff.get()))
-                if (i < s->GetStuckFlags().size() && s->GetStuckFlags()[i]) { stuck = true; break; }
+        if (stickyEffect && stickyEffect->IsSticky() && i < stickyEffect->GetStuckFlags().size()) {
+            stuck = stickyEffect->GetStuckFlags()[i];
         }
         if (stuck) continue;
-        
-        balls[i].x += ballDirs[i].x * dt * 60;
-        balls[i].y += ballDirs[i].y * dt * 60;
-        
+
+        balls[i].x += ballDirs[i].x * dt * 60.0f;
+        balls[i].y += ballDirs[i].y * dt * 60.0f;
+
+        // 边界
         if (balls[i].x < 10 || balls[i].x > screenWidth - 10) {
             ballDirs[i].x *= -1;
             SpawnCollisionSpark(balls[i], { (balls[i].x < 10 ? 1.0f : -1.0f), 0 });
@@ -436,24 +601,29 @@ void Game::UpdateBalls(float dt) {
             ballDirs[i].y *= -1;
             SpawnCollisionSpark(balls[i], { 0, 1.0f });
         }
-        
-        if (CheckCollisionCircleRec(balls[i], 10, paddle)) {
-            ballDirs[i].y = -fabs(ballDirs[i].y);
-            float hitPos = (balls[i].x - (paddle.x + paddle.width/2)) / (paddle.width/2);
-            ballDirs[i].x = hitPos * ballSpeed * 0.9f;
-            Vector2 norm = Vector2Normalize(ballDirs[i]);
-            ballDirs[i] = Vector2Scale(norm, ballSpeed);
-            for (int s = 0; s < 8; s++) {
-                Particle p;
-                p.pos = { balls[i].x, paddle.y };
-                p.vel = { GetRandomValue(-3,3)/1.0f, -GetRandomValue(2,5)/1.0f };
-                p.color = YELLOW; p.life = 0.4f; p.size = 2.5f; p.useGravity = true;
-                particles.push_back(p);
+
+        // 挡板碰撞
+        for (int pIdx = 0; pIdx < 2; pIdx++) {
+            if (netRole == ROLE_OFFLINE && pIdx == 1) continue;
+            if (CheckCollisionCircleRec(balls[i], 10, paddles[pIdx])) {
+                ballDirs[i].y = -fabsf(ballDirs[i].y);
+                float hitPos = (balls[i].x - (paddles[pIdx].x + paddles[pIdx].width/2)) / (paddles[pIdx].width/2);
+                ballDirs[i].x = hitPos * ballSpeed * 0.9f;
+                Vector2 norm = Vector2Normalize(ballDirs[i]);
+                ballDirs[i] = Vector2Scale(norm, ballSpeed);
+                for (int s = 0; s < 8; s++) {
+                    Particle p;
+                    p.pos = { balls[i].x, paddles[pIdx].y };
+                    p.vel = { (float)GetRandomValue(-3,3)/1.0f, (pIdx == 0 ? -(float)GetRandomValue(2,5) : (float)GetRandomValue(2,5))/1.0f };
+                    p.color = YELLOW; p.life = 0.4f; p.size = 2.5f; p.useGravity = true;
+                    particles.push_back(p);
+                }
+                break;
             }
         }
-        
-        CheckBrickCollisions(i);
-        
+
+        CheckBrickCollisions((int)i);
+
         if (balls[i].y > screenHeight + 10) {
             balls.erase(balls.begin() + i);
             ballDirs.erase(ballDirs.begin() + i);
@@ -461,13 +631,18 @@ void Game::UpdateBalls(float dt) {
             i--;
         }
     }
+
     if (balls.empty()) {
         lives--;
-        if (lives <= 0) state = GAMEOVER;
+        if (lives <= 0) state = STATE_GAMEOVER;
         else {
-            balls.push_back({ screenWidth/2.0f, screenHeight/2.0f });
+            balls.push_back({ (float)screenWidth/2.0f, (float)screenHeight/2.0f });
             ballDirs.push_back({ 0, -ballSpeed });
             ballTrails.push_back({});
+            for (auto& eff : activePowerUps) {
+                if (auto* s = dynamic_cast<StickyPaddleEffect*>(eff.get()))
+                    s->GetStuckFlags().clear();
+            }
         }
     }
 }
@@ -475,17 +650,20 @@ void Game::UpdateBalls(float dt) {
 void Game::CheckBrickCollisions(int ballIndex) {
     Vector2& ballPos = balls[ballIndex];
     Vector2& ballDir = ballDirs[ballIndex];
-    for (auto& b : bricks) {
+    for (size_t idx = 0; idx < bricks.size(); idx++) {
+        Brick& b = bricks[idx];
         if (!b.active) continue;
         if (CheckCollisionCircleRec(ballPos, 10, b.rect)) {
             b.active = false;
             SpawnBrickExplosion(b);
             ballDir.y *= -1;
-            if (b.type == BRICK_NORMAL) score += 10 * scoreMultiplier;
+            if (b.type == BRICK_NORMAL)
+                score += 10 * scoreMultiplier;
             else {
                 SpawnPowerUp({ b.rect.x + b.rect.width/2, b.rect.y + b.rect.height/2 }, b.powerUpType);
                 score += 5 * scoreMultiplier;
             }
+            if (netRole == ROLE_HOST) SendBrickDestroyed((int)idx);
             break;
         }
     }
@@ -496,14 +674,20 @@ void Game::SpawnBrickExplosion(Brick& brick) {
     Vector2 center = { brick.rect.x + brick.rect.width/2, brick.rect.y + brick.rect.height/2 };
     for (int i = 0; i < 30; i++) {
         Particle p; p.pos = center;
-        float theta = GetRandomValue(0, 360) * DEG2RAD;
-        float phi = GetRandomValue(0, 360) * DEG2RAD;
+        float theta = (float)GetRandomValue(0, 360) * DEG2RAD;
+        float phi = (float)GetRandomValue(0, 360) * DEG2RAD;
         Vector3 dir3 = { cosf(theta)*sinf(phi), sinf(theta)*sinf(phi), cosf(phi) };
         Vector2 dir = { dir3.x, dir3.y };
         float speed = GetRandomValue(80, 220) / 30.0f;
         p.vel = Vector2Scale(Vector2Normalize(dir), speed);
         p.vel.y -= 1.0f;
-        p.color = ColorBrightness(base, GetRandomValue(-20, 20) / 100.0f);
+        float brightness = GetRandomValue(-20, 20) / 100.0f;
+        p.color = {
+            (unsigned char)Clamp((float)base.r + brightness * 255.0f, 0.0f, 255.0f),
+            (unsigned char)Clamp((float)base.g + brightness * 255.0f, 0.0f, 255.0f),
+            (unsigned char)Clamp((float)base.b + brightness * 255.0f, 0.0f, 255.0f),
+            base.a
+        };
         p.life = 1.2f; p.size = GetRandomValue(3, 8) / 1.5f; p.useGravity = true;
         particles.push_back(p);
     }
@@ -519,8 +703,13 @@ void Game::SpawnCollisionSpark(Vector2 pos, Vector2 normal) {
 }
 
 void Game::SpawnPowerUp(Vector2 pos, PowerUpType type) {
-    FallingPowerUp f; f.pos = pos; f.vel = { 0, 80 }; f.type = type;
-    f.radius = 15; f.glowTimer = 0; f.active = true;
+    FallingPowerUp f;
+    f.pos = pos;
+    f.vel = { 0, 80 };
+    f.type = type;
+    f.radius = 15;
+    f.glowTimer = 0;
+    f.active = true;
     fallingPowerUps.push_back(f);
 }
 
@@ -537,14 +726,19 @@ void Game::UpdateFallingPowerUps(float dt) {
 void Game::CheckPowerUpCollisions() {
     for (auto& f : fallingPowerUps) {
         if (!f.active) continue;
-        if (CheckCollisionCircleRec(f.pos, f.radius, paddle)) {
-            f.active = false;
-            ApplyPowerUp(f.type);
-            for (int i = 0; i < 10; i++) {
-                Particle p; p.pos = f.pos;
-                p.vel = { GetRandomValue(-3,3)/1.0f, GetRandomValue(-3,0)/1.0f };
-                p.color = GetPowerUpColor(f.type); p.life = 0.5f; p.size = 3; p.useGravity = true;
-                particles.push_back(p);
+        for (int pIdx = 0; pIdx < 2; pIdx++) {
+            if (netRole == ROLE_OFFLINE && pIdx == 1) continue;
+            if (CheckCollisionCircleRec(f.pos, f.radius, paddles[pIdx])) {
+                f.active = false;
+                ApplyPowerUp(f.type);
+                if (netRole == ROLE_HOST) SendPowerUpCollected(f.type);
+                for (int i = 0; i < 10; i++) {
+                    Particle p; p.pos = f.pos;
+                    p.vel = { (float)GetRandomValue(-3,3)/1.0f, (float)GetRandomValue(-3,0)/1.0f };
+                    p.color = GetPowerUpColor(f.type); p.life = 0.5f; p.size = 3; p.useGravity = true;
+                    particles.push_back(p);
+                }
+                break;
             }
         }
     }
@@ -564,25 +758,34 @@ void Game::ApplyPowerUp(PowerUpType type) {
     }
     bool stacked = false;
     for (auto& e : activePowerUps) {
-        if (e->GetType() == type) { e->Stack(effect.get()); stacked = true; break; }
+        if (e->GetType() == type) {
+            e->Stack(effect.get());
+            stacked = true;
+            break;
+        }
     }
-    if (!stacked) { effect->Apply(this); activePowerUps.push_back(std::move(effect)); }
+    if (!stacked) {
+        effect->Apply(this);
+        activePowerUps.push_back(std::move(effect));
+    }
 }
 
 void Game::UpdateActivePowerUps(float dt) {
     for (auto it = activePowerUps.begin(); it != activePowerUps.end(); ) {
         (*it)->Update(this, dt);
-        if ((*it)->IsFinished()) { (*it)->Remove(this); it = activePowerUps.erase(it); }
-        else ++it;
+        if ((*it)->IsFinished()) {
+            (*it)->Remove(this);
+            it = activePowerUps.erase(it);
+        } else ++it;
     }
 }
 
 void Game::UpdateParticles(float dt) {
     for (auto& p : particles) {
-        p.pos.x += p.vel.x * dt * 40;
-        p.pos.y += p.vel.y * dt * 40;
+        p.pos.x += p.vel.x * dt * 40.0f;
+        p.pos.y += p.vel.y * dt * 40.0f;
         p.life -= dt;
-        if (p.useGravity) p.vel.y += 60 * dt;
+        if (p.useGravity) p.vel.y += 60.0f * dt;
     }
     particles.erase(std::remove_if(particles.begin(), particles.end(),
         [](const Particle& p) { return p.life <= 0; }), particles.end());
@@ -593,21 +796,30 @@ void Game::Draw() {
     BeginDrawing();
     ClearBackground(BLACK);
     switch(state) {
-        case MENU: DrawMenu(); break;
-        case PLAYING: DrawPlaying(); break;
-        case PAUSED: DrawPaused(); break;
-        case GAMEOVER: DrawGameOver(); break;
-        case VICTORY: DrawVictory(); break;
+        case STATE_MENU: DrawMenu(); break;
+        case STATE_NET_MENU: DrawNetMenu(); break;
+        case STATE_PLAYING: DrawPlaying(); break;
+        case STATE_PAUSED: DrawPaused(); break;
+        case STATE_GAMEOVER: DrawGameOver(); break;
+        case STATE_VICTORY: DrawVictory(); break;
     }
     EndDrawing();
 }
 
 void Game::DrawMenu() {
     DrawText("BREAKOUT DELUXE", 220, 150, 30, WHITE);
-    DrawText("Press E or SPACE to Start", 240, 210, 20, LIGHTGRAY);
-    DrawText("Press 1,2,3 to Select Level", 240, 250, 20, LIGHTGRAY);
+    DrawText("Press SPACE for Multiplayer", 200, 210, 20, LIGHTGRAY);
+    DrawText("Press 1,2,3 for Offline Levels", 210, 250, 20, LIGHTGRAY);
     DrawText("Level 1: Easy | Level 2: Medium | Level 3: Hard", 190, 290, 18, GRAY);
-    DrawText("In-game: P-pause, W-win instantly, SPACE-release ball (sticky)", 150, 340, 16, GRAY);
+    DrawText("In-game: P-pause, W-win instantly", 240, 340, 16, GRAY);
+}
+
+void Game::DrawNetMenu() {
+    DrawText("MULTIPLAYER", 280, 100, 30, WHITE);
+    DrawText("Press H to Host a game", 250, 200, 20, LIGHTGRAY);
+    DrawText("Press C to Connect to host (127.0.0.1)", 180, 250, 20, LIGHTGRAY);
+    DrawText("Press ESC to go back", 250, 300, 20, GRAY);
+    if (connected) DrawText("Connected!", 350, 400, 20, GREEN);
 }
 
 void Game::DrawPaused() {
@@ -622,29 +834,27 @@ void Game::DrawGameOver() {
 
 void Game::DrawVictory() {
     ClearBackground(BLACK);
-    // 闪烁背景效果
     if (((int)(victoryTimer * 10)) % 2 == 0) ClearBackground(DARKGREEN);
-    
     const char* msg = "VICTORY!";
     int fontSize = 60 + (int)(sin(victoryTimer * 10) * 10);
-    Vector2 textSize = MeasureTextEx(GetFontDefault(), msg, fontSize, 2);
-    DrawTextPro(GetFontDefault(), msg, 
+    Vector2 textSize = MeasureTextEx(GetFontDefault(), msg, (float)fontSize, 2);
+    DrawTextPro(GetFontDefault(), msg,
                 { screenWidth/2.0f, screenHeight/2.0f - 20 },
                 { textSize.x/2, textSize.y/2 },
                 sin(victoryTimer * 2) * 5, fontSize, 2, GOLD);
-    
     DrawText(TextFormat("Level %d Complete!", currentLevel), 250, 400, 25, WHITE);
-    
-    // 绘制粒子
     for (auto& p : particles) DrawCircleV(p.pos, p.size, Fade(p.color, p.life));
 }
 
 void Game::DrawPlaying() {
-    DrawRectangleRec(paddle, WHITE);
-    
+    Color p1Color = (netRole == ROLE_OFFLINE || myPlayerIndex == 0) ? WHITE : GRAY;
+    Color p2Color = (netRole != ROLE_OFFLINE) ? ((myPlayerIndex == 1) ? WHITE : GRAY) : BLANK;
+    DrawRectangleRec(paddles[0], p1Color);
+    if (netRole != ROLE_OFFLINE) DrawRectangleRec(paddles[1], p2Color);
+
     for (size_t i = 0; i < ballTrails.size(); i++) {
         for (size_t j = 0; j < ballTrails[i].size(); j++) {
-            float alpha = (float)j / ballTrails[i].size() * 0.6f;
+            float alpha = (float)j / (float)ballTrails[i].size() * 0.6f;
             DrawCircleV(ballTrails[i][j], 10 * (0.5f + alpha*0.5f), Fade(WHITE, alpha));
         }
     }
@@ -652,28 +862,28 @@ void Game::DrawPlaying() {
         DrawCircleV(ball, 10, WHITE);
         DrawCircleV(ball, 12, Fade(SKYBLUE, 0.3f));
     }
-    
+
     for (auto& b : bricks) {
         if (b.active) {
             DrawRectangleRec(b.rect, b.color);
             DrawRectangleLinesEx(b.rect, 1, Fade(WHITE, 0.5f));
         }
     }
-    
+
     for (auto& p : particles) DrawCircleV(p.pos, p.size, Fade(p.color, p.life));
-    
+
     for (auto& f : fallingPowerUps) {
         Color c = GetPowerUpColor(f.type);
-        float glow = sin(f.glowTimer) * 0.4f + 0.6f;
+        float glow = sinf(f.glowTimer) * 0.4f + 0.6f;
         DrawCircleV(f.pos, f.radius + 6, Fade(c, 0.2f * glow));
         DrawPowerUpIcon(f.type, f.pos, f.radius, c);
     }
-    
+
     DrawText(TextFormat("Score: %d", score), 10, 10, 20, LIGHTGRAY);
     DrawText(TextFormat("Lives: %d", lives), 10, 35, 20, LIGHTGRAY);
     DrawText(TextFormat("Level: %d", currentLevel), 10, 60, 20, LIGHTGRAY);
     if (scoreMultiplier > 1) DrawText(TextFormat("x%d", scoreMultiplier), 150, 10, 20, GOLD);
-    
+
     int yOff = 90;
     for (auto& eff : activePowerUps) {
         if (!eff->IsFinished()) {
@@ -682,11 +892,10 @@ void Game::DrawPlaying() {
             yOff += 20;
         }
     }
-    
-    // 提示 W 一键通关
     DrawText("Press W to win instantly", screenWidth - 220, 10, 16, GRAY);
 }
 
+// ==================== 颜色与图标辅助 ====================
 Color Game::GetBrickColor(BrickType type, PowerUpType ptype) {
     if (type == BRICK_POWERUP) return GetPowerUpColor(ptype);
     return RED;
@@ -708,38 +917,37 @@ Color Game::GetPowerUpColor(PowerUpType type) {
 void Game::DrawPowerUpIcon(PowerUpType type, Vector2 center, float radius, Color color) {
     switch(type) {
         case PowerUpType::PADDLE_EXTEND:
-            DrawRectangle(center.x - radius*0.7f, center.y - radius*0.4f, radius*1.4f, radius*0.8f, color);
-            DrawRectangleLines(center.x - radius*0.7f, center.y - radius*0.4f, radius*1.4f, radius*0.8f, BLACK);
+            DrawRectangle((int)(center.x - radius*0.7f), (int)(center.y - radius*0.4f), (int)(radius*1.4f), (int)(radius*0.8f), color);
+            DrawRectangleLines((int)(center.x - radius*0.7f), (int)(center.y - radius*0.4f), (int)(radius*1.4f), (int)(radius*0.8f), BLACK);
             break;
         case PowerUpType::SLOW_BALL:
-            DrawCircle(center.x - radius*0.3f, center.y, radius*0.6f, color);
-            DrawCircleLines(center.x - radius*0.3f, center.y, radius*0.6f, BLACK);
-            DrawLine(center.x + radius*0.3f, center.y, center.x + radius*0.7f, center.y, color);
+            DrawCircle((int)(center.x - radius*0.3f), (int)center.y, radius*0.6f, color);
+            DrawCircleLines((int)(center.x - radius*0.3f), (int)center.y, (int)(radius*0.6f), BLACK);
+            DrawLine((int)(center.x + radius*0.3f), (int)center.y, (int)(center.x + radius*0.7f), (int)center.y, color);
             break;
-        case PowerUpType::EXTRA_LIFE: {
-            Vector2 pts[5];
-            for (int i = 0; i < 5; i++) {
-                float angle = i * 72 * DEG2RAD - 90 * DEG2RAD;
-                pts[i] = { center.x + cosf(angle)*radius*0.8f, center.y + sinf(angle)*radius*0.8f };
-            }
+        case PowerUpType::EXTRA_LIFE:
             DrawPoly(center, 5, radius*0.8f, 0, color);
             break;
-        }
         case PowerUpType::MULTI_BALL:
-            DrawCircle(center.x - radius*0.4f, center.y, radius*0.4f, color);
-            DrawCircle(center.x + radius*0.4f, center.y, radius*0.4f, color);
-            DrawCircle(center.x, center.y - radius*0.4f, radius*0.4f, color);
+            DrawCircle((int)(center.x - radius*0.4f), (int)center.y, radius*0.4f, color);
+            DrawCircle((int)(center.x + radius*0.4f), (int)center.y, radius*0.4f, color);
+            DrawCircle((int)center.x, (int)(center.y - radius*0.4f), radius*0.4f, color);
             break;
         case PowerUpType::STICKY_PADDLE:
-            DrawRectangle(center.x - radius*0.6f, center.y - radius*0.6f, radius*0.4f, radius*0.6f, color);
-            DrawRectangle(center.x, center.y - radius*0.6f, radius*0.4f, radius*0.6f, color);
-            DrawRectangle(center.x + radius*0.4f, center.y - radius*0.3f, radius*0.4f, radius*0.5f, color);
+            DrawRectangle((int)(center.x - radius*0.6f), (int)(center.y - radius*0.6f), (int)(radius*0.4f), (int)(radius*0.6f), color);
+            DrawRectangle((int)center.x, (int)(center.y - radius*0.6f), (int)(radius*0.4f), (int)(radius*0.6f), color);
+            DrawRectangle((int)(center.x + radius*0.4f), (int)(center.y - radius*0.3f), (int)(radius*0.4f), (int)(radius*0.5f), color);
             break;
-        case PowerUpType::DOUBLE_SCORE:
-            DrawText("x2", center.x - MeasureText("x2", radius)/2, center.y - radius/2, radius, color);
+        case PowerUpType::DOUBLE_SCORE: {
+            const char* text = "x2";
+            int fontSize = (int)radius;
+            int textWidth = MeasureText(text, fontSize);
+            DrawText(text, (int)(center.x - textWidth/2), (int)(center.y - fontSize/2), fontSize, color);
             break;
+        }
         case PowerUpType::GOLD_SCORE:
             DrawPoly(center, 5, radius*0.8f, 0, color);
             break;
+        default: break;
     }
 }

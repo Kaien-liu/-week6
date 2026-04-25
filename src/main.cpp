@@ -2,7 +2,7 @@
 #include "Game.h"
 
 int main() {
-    InitWindow(800, 600, "Breakout - Enhanced");
+    InitWindow(800, 600, "Breakout - Online Co-op");
     SetTargetFPS(60);
     InitAudioDevice();
 
@@ -14,6 +14,7 @@ int main() {
         game.Draw();
     }
 
+    game.Disconnect();
     CloseAudioDevice();
     CloseWindow();
     return 0;

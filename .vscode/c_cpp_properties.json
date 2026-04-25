@@ -1,0 +1,23 @@
+{
+    "configurations": [
+        {
+            "name": "MinGW64",
+            "includePath": [ 
+                "${workspaceFolder}/**",
+                "D:/msy64/mingw64/include",
+                "D:/msy64/mingw64/include/enet",
+                "${workspaceFolder}/include"
+            ],
+            "defines": [
+                "WIN32_LEAN_AND_MEAN",
+                "NOMINMAX",
+                "NOGDI"
+            ],
+            "compilerPath": "D:/msy64/mingw64/bin/g++.exe",
+            "cStandard": "c17",
+            "cppStandard": "c++17",
+            "intelliSenseMode": "windows-gcc-x64"
+        }
+    ],
+    "version": 4
+}

@@ -1,9 +1,0 @@
-{
-    "terminal.integrated.profiles.windows": {
-        "UCRT64": {
-            "path": "D:\\msy64\\ucrt64.exe",
-            "args": [],
-            "icon": "terminal-bash"
-        }
-    }
-}

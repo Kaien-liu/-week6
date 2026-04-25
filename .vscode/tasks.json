@@ -2,23 +2,46 @@
     "version": "2.0.0",
     "tasks": [
         {
-            "label": "Build Raylib Game",
+            "label": "build game",
             "type": "shell",
             "command": "g++",
             "args": [
-                "main.cpp",
+                "-std=c++17",
+                "-g",
+                "${workspaceFolder}/src/main.cpp",
+                "${workspaceFolder}/src/Game.cpp",
                 "-o",
-                "main.exe",
+                "${workspaceFolder}/breakout.exe",
+                "-I${workspaceFolder}/include",
+                "-LD:/msy64/mingw64/lib",
                 "-lraylib",
+                "-lenet",
+                "-lwinmm",
+                "-lws2_32",
                 "-lopengl32",
-                "-lgdi32",
-                "-lwinmm"
+                "-lgdi32"
             ],
             "group": {
                 "kind": "build",
                 "isDefault": true
             },
             "problemMatcher": ["$gcc"]
+        },
+        {
+            "label": "build test enet",
+            "type": "shell",
+            "command": "g++",
+            "args": [
+                "-std=c++17",
+                "${workspaceFolder}/src/test_enet.cpp",
+                "-o",
+                "${workspaceFolder}/test_enet.exe",
+                "-LD:/msy64/mingw64/lib",
+                "-lenet",
+                "-lwinmm",
+                "-lws2_32"
+            ],
+            "group": "build"
         }
     ]
 }
